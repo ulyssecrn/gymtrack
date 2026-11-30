@@ -157,6 +157,9 @@ static void send_log(Conn &c, int i) {
 
 volatile uint32_t http_requests = 0;
 static char last_req[48] = "";
+volatile bool off_requested = false;  // set by /api/off or 'o', handled in loop()
+volatile uint32_t last_http_ms = 0;
+static uint32_t boot_cpucr = 0;
 
 static bool starts(const char *s, const char *prefix) { return strncmp(s, prefix, strlen(prefix)) == 0; }
 
@@ -166,6 +169,7 @@ static void handle(Conn &c, char *req) {
     // No Serial.print here: USB serial writes block forever while a host holds the
     // port open (DTR) without reading, which froze the web server. 'w' shows last_req.
     strncpy(last_req, req, sizeof(last_req) - 1);
+    last_http_ms = millis();
 
     char v[24];
     if (starts(req, "GET /api/state")) {
@@ -198,6 +202,8 @@ static void handle(Conn &c, char *req) {
             tracker.use_ei = v[0] == '1';
 #endif
             state_mutex.unlock();
+        } else if (starts(req, "GET /api/off")) {
+            off_requested = true;
         } else if (starts(req, "GET /api/cal")) {
             state_mutex.lock();
             if (query_param(req, "ka", v, sizeof(v)) && atof(v) > 0) pre.ka = atof(v);
@@ -363,8 +369,59 @@ static void read_battery() {
     bat.chg = (int)charger.getState();
 }
 
+// ---------- power off: STM32 standby, the reset button boots it again ----------
+// The battery cannot be unplugged inside the case, so this is the off switch. In
+// standby the pins go high-impedance, which also turns off the Wi-Fi chip (WL_REG_ON).
+#define AUTO_OFF_MS (15UL * 60 * 1000)  // on battery, no page, no set, no recording
+
+static void power_off() {
+    Serial.print("power off (press reset to turn on), option bytes 0x");
+    Serial.println(FLASH->OPTSR_CUR, HEX);
+    state_mutex.lock();
+    tracker.finish();
+    state_mutex.unlock();
+    if (logger.active) logger.stop(millis());  // writes the recording's directory entry
+    IMU.end();
+    for (int k = 0; k < 2; k++) {  // two red blinks, also lets the HTTP reply go out
+        led(LEDR, true);
+        delay(150);
+        led(LEDR, false);
+        delay(150);
+    }
+    led(LEDG, false);
+    led(LEDB, false);
+    delay(200);
+
+    // Same sequence as Arduino_LowPowerPortentaH7::standbyM7, without its Portenta parts
+    core_util_critical_section_enter();
+    GPIOG->BSRR = GPIO_PIN_4 << 16;  // WL_REG_ON low: Wi-Fi chip off (it beacons on its own otherwise)
+    // The M4 never boots, so it never allows standby itself: allow it on its behalf
+    SET_BIT(PWR->CPU2CR, PWR_CPU2CR_PDDS_D2 | PWR_CPU2CR_PDDS_D3);
+    SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk | SCB_ICSR_PENDSVCLR_Msk;  // pending SysTick/PendSV would wake WFI
+    SysTick->CTRL = 0;
+    for (int i = 0; i < 8; i++) {
+        NVIC->ICER[i] = 0xffffffff;
+        NVIC->ICPR[i] = 0xffffffff;
+    }
+    EXTI->IMR1 = 0;
+    EXTI->IMR2 = 1 << 13;
+    EXTI->IMR3 &= ~0x1f5ffffUL;
+    EXTI->PR1 |= 0x3fffff;
+    EXTI->PR2 |= (1 << 17) | (1 << 19);
+    EXTI->PR3 |= (1 << 18) | (1 << 20) | (1 << 21) | (1 << 22);
+    PWR->WKUPCR = 0x3f;
+    HAL_PWREx_ConfigD3Domain(PWR_D3_DOMAIN_STOP);
+    HAL_PWREx_EnterSTANDBYMode(PWR_D3_DOMAIN);
+    HAL_PWREx_EnterSTANDBYMode(PWR_D2_DOMAIN);
+    HAL_PWREx_EnterSTANDBYMode(PWR_D1_DOMAIN);
+    while (true) __WFI();  // only reached if standby was refused
+}
+
 void setup() {
     osThreadSetPriority(osThreadGetId(), osPriorityAboveNormal);
+    // which low-power state the last power off reached (read by 'w'), then clear the flags
+    boot_cpucr = PWR->CPUCR;
+    PWR->CPUCR |= PWR_CPUCR_CSSF;
     Serial.begin(115200);
     pinMode(LEDR, OUTPUT);
     pinMode(LEDG, OUTPUT);
@@ -503,6 +560,14 @@ static void serial_commands() {
             Serial.print(http_requests);
             Serial.print(", last: ");
             Serial.println(last_req);
+            Serial.print("last power off reached: system standby ");
+            Serial.print((boot_cpucr & PWR_CPUCR_SBF) != 0);
+            Serial.print(", D1 standby ");
+            Serial.print((boot_cpucr & PWR_CPUCR_SBF_D1) != 0);
+            Serial.print(", D2 standby ");
+            Serial.println((boot_cpucr & PWR_CPUCR_SBF_D2) != 0);
+        } else if (line[0] == 'o') {
+            off_requested = true;
         } else if (line[0] == 'm') {
             state_mutex.lock();
 #ifdef USE_EI
@@ -570,4 +635,10 @@ void loop() {
         read_battery();
     }
     serial_commands();
+
+    static uint32_t last_active = 0;
+    if (tracker.cur_ex >= 0 || logger.active || bat.ma > -5) last_active = now;  // ma > -5: on USB
+    uint32_t lh = last_http_ms;
+    if ((int32_t)(lh - last_active) > 0) last_active = lh;
+    if (off_requested || now - last_active > AUTO_OFF_MS) power_off();
 }

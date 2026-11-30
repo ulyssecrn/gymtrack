@@ -44,6 +44,9 @@ a{color:var(--acc)}
 <p class="mut">RecGym units per g (acc) and per deg/s (gyro).</p>
 <div class="row"><input id="ka" size="8"><input id="kg" size="8"><button class="off" onclick="get('/api/cal?ka='+ka.value+'&kg='+kg.value)">Set</button></div></details></div>
 
+<div class="card"><h2>Power</h2><p class="mut">Press the reset button on the board to turn it back on. On battery it also turns off after 15 min with no page open, no set and no recording. Sets are not kept.</p>
+<button class="off" onclick="off()">Turn off</button></div>
+
 <script>
 const EX=['Arm curl','Bench press','Squat','Other'];
 let st=null,calSet=0;
@@ -53,6 +56,9 @@ async function f(p){for(let i=0;i<3;i++){try{return await fetch(p)}catch(e){awai
 const fmt=s=>s>=60?Math.floor(s/60)+'m'+String(Math.round(s%60)).padStart(2,'0'):Math.round(s)+'s';
 async function get(p){try{await f(p)}catch(e){}poll(1)}
 function tog(){get('/api/infer?on='+(st&&st.inf?0:1))}
+async function off(){if(!confirm('Turn GymTrack off? Press the reset button on the board to turn it back on.'))return;
+  try{await f('/api/off')}catch(e){}clearTimeout(timer);poll=()=>{};
+  document.body.innerHTML='<h1>GymTrack is off</h1><p class="mut">Press the reset button on the board to turn it back on, then rejoin the GymTrack Wi-Fi.</p>'}
 lab.onchange=()=>{custom.style.display=lab.value=='custom'?'':'none'};
 function rec(){if(st&&st.log.on)get('/api/log/stop');else{const l=lab.value=='custom'?custom.value:lab.value;get('/api/log/start?label='+encodeURIComponent(l||'unlabeled'))}}
 async function dl(i,name){
