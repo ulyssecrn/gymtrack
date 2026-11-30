@@ -22,7 +22,7 @@ The phone page (example data) and the case. Blue is the base: battery and 20 mm 
 ## Use it
 
 1. Turn it on and join Wi-Fi **GymTrack**, password `gymtrack123`.
-2. Open **http://192.168.3.1**.
+2. Open **http://192.168.3.1**, typing the `http://`: Brave and Chrome may switch a bare address to https, which the board does not serve ("connection refused").
 
 From the page you can:
 

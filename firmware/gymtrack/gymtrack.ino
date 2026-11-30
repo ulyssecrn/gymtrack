@@ -163,11 +163,9 @@ static bool starts(const char *s, const char *prefix) { return strncmp(s, prefix
 // req: the request line (headers already consumed)
 static void handle(Conn &c, char *req) {
     http_requests++;
+    // No Serial.print here: USB serial writes block forever while a host holds the
+    // port open (DTR) without reading, which froze the web server. 'w' shows last_req.
     strncpy(last_req, req, sizeof(last_req) - 1);
-    if (!starts(req, "GET /api/state")) {  // the page polls state twice a second
-        Serial.print("http: ");
-        Serial.println(req);
-    }
 
     char v[24];
     if (starts(req, "GET /api/state")) {
