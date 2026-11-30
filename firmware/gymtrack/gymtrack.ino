@@ -20,6 +20,7 @@
 #include <WiFi.h>
 
 #include "Arduino_PowerManagement.h"
+#include "http_conn.h"
 #include "logger.h"
 #include "preproc.h"
 #include "tracker.h"
@@ -36,8 +37,8 @@ Battery battery;
 Charger charger;
 rtos::Mutex state_mutex;  // guards tracker and pre between the IMU loop and the web thread
 
-WiFiServer server(80);
-rtos::Thread web_thread(osPriorityBelowNormal, 12 * 1024);
+// The IMU loop runs above this (set in setup) and sleeps between samples.
+rtos::Thread web_thread(osPriorityNormal, 12 * 1024);
 
 volatile bool infer_on = true;
 volatile bool wifi_ok = false;
@@ -113,94 +114,97 @@ static void clean_label(const char *in, char *out, int n) {
 }
 
 // ---------- HTTP ----------
-static bool query_param(const String &req, const char *key, char *out, int n) {
-    String k = String(key) + "=";
-    int q = req.indexOf('?');
-    if (q < 0) return false;
-    int p = req.indexOf(k, q);
-    if (p < 0) return false;
-    p += k.length();
-    int e = p;
-    while (e < (int)req.length() && req[e] != '&' && req[e] != ' ') e++;
-    String v = req.substring(p, e);
-    v.replace("%20", "_");
-    strncpy(out, v.c_str(), n - 1);
-    out[n - 1] = 0;
+// Plain mbed TCPSocket server. The core's WiFiServer/WiFiClient is not used: its
+// per-connection reader thread busy-waits, and clears its receive buffer after
+// that thread has started, which loses the start of the request.
+static bool query_param(const char *req, const char *key, char *out, int n) {
+    const char *q = strchr(req, '?');
+    if (!q) return false;
+    char k[16];
+    snprintf(k, sizeof(k), "%s=", key);
+    const char *p = strstr(q, k);
+    if (!p) return false;
+    p += strlen(k);
+    int j = 0;
+    while (*p && *p != '&' && *p != ' ' && j < n - 1) out[j++] = *p++;
+    out[j] = 0;
     return true;
 }
 
-static void send_head(WiFiClient &c, const char *type, long len = -1) {
-    c.print("HTTP/1.1 200 OK\r\nContent-Type: ");
-    c.print(type);
-    if (len >= 0) {
-        c.print("\r\nContent-Length: ");
-        c.print(len);
-    }
-    c.print("\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+static void send_head(Conn &c, const char *type, long len) {
+    char h[160];
+    snprintf(h, sizeof(h),
+             "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %ld\r\n"
+             "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+             type, len);
+    c.print(h);
 }
 
-static void send_log(WiFiClient &c, int i) {
+static void send_404(Conn &c) { c.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); }
+
+static void send_log(Conn &c, int i) {
     static uint8_t chunk[2048];
-    if (i < 0 || i >= logger.n_logs) {
-        c.print("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
-        return;
-    }
+    if (i < 0 || i >= logger.n_logs) return send_404(c);
     uint32_t total = logger.dir[i].n * sizeof(LogRecord);
     send_head(c, "application/octet-stream", total);
-    for (uint32_t off = 0; off < total && c.connected();) {
+    for (uint32_t off = 0; off < total && c.ok; off += sizeof(chunk)) {
         uint32_t len = min((uint32_t)sizeof(chunk), total - off);
         logger.read(i, off, chunk, len);
-        int sent = c.write(chunk, len);
-        if (sent <= 0) break;
-        off += sent;
+        c.write(chunk, len);
     }
 }
 
 volatile uint32_t http_requests = 0;
 static char last_req[48] = "";
 
-static void handle(WiFiClient &c) {
-    String req = c.readStringUntil('\n');
+static bool starts(const char *s, const char *prefix) { return strncmp(s, prefix, strlen(prefix)) == 0; }
+
+static void handle(Conn &c) {
+    // read until the end of the headers (we only need the request line)
+    static char req[768];
+    int n = 0;
+    while (n < (int)sizeof(req) - 1) {
+        nsapi_size_or_error_t r = c.s->recv(req + n, sizeof(req) - 1 - n);
+        if (r <= 0) break;
+        n += r;
+        req[n] = 0;
+        if (strstr(req, "\r\n\r\n")) break;
+    }
+    req[n] = 0;
+    char *eol = strpbrk(req, "\r\n");
+    if (eol) *eol = 0;
     http_requests++;
-    strncpy(last_req, req.c_str(), sizeof(last_req) - 1);
-    if (!req.startsWith("GET /api/state")) {  // the page polls state twice a second
+    strncpy(last_req, req, sizeof(last_req) - 1);
+    if (!starts(req, "GET /api/state")) {  // the page polls state twice a second
         Serial.print("http: ");
         Serial.println(req);
     }
-    uint32_t t = millis();
-    while (c.connected() && millis() - t < 300) {  // drain headers
-        String h = c.readStringUntil('\n');
-        if (h.length() <= 1) break;
-    }
+
     char v[24];
-    if (req.startsWith("GET /api/state")) {
+    if (starts(req, "GET /api/state")) {
         build_state();
         send_head(c, "application/json", jlen);
-        c.write((const uint8_t *)json, jlen);
-        return;
-    }
-    if (req.startsWith("GET /api/log/") && isdigit(req[13])) {
-        send_log(c, req.substring(13).toInt());
-        return;
-    }
-    if (req.startsWith("GET /api/")) {
-        if (req.startsWith("GET /api/infer") && query_param(req, "on", v, sizeof(v))) {
+        c.write(json, jlen);
+    } else if (starts(req, "GET /api/log/") && isdigit(req[13])) {
+        send_log(c, atoi(req + 13));
+    } else if (starts(req, "GET /api/")) {
+        if (starts(req, "GET /api/infer") && query_param(req, "on", v, sizeof(v))) {
             set_infer(v[0] == '1');
-        } else if (req.startsWith("GET /api/sets/clear")) {
+        } else if (starts(req, "GET /api/sets/clear")) {
             state_mutex.lock();
             tracker.finish();
             tracker.n_sets = 0;
             state_mutex.unlock();
-        } else if (req.startsWith("GET /api/log/start")) {
+        } else if (starts(req, "GET /api/log/start")) {
             char lab[16];
             if (!query_param(req, "label", v, sizeof(v))) strcpy(v, "unlabeled");
             clean_label(v, lab, sizeof(lab));
             logger.start(lab, millis());
-        } else if (req.startsWith("GET /api/log/stop")) {
+        } else if (starts(req, "GET /api/log/stop")) {
             logger.stop(millis());
-        } else if (req.startsWith("GET /api/log/clear")) {
+        } else if (starts(req, "GET /api/log/clear")) {
             logger.clear();
-        } else if (req.startsWith("GET /api/cal")) {
+        } else if (starts(req, "GET /api/cal")) {
             state_mutex.lock();
             if (query_param(req, "ka", v, sizeof(v)) && atof(v) > 0) pre.ka = atof(v);
             if (query_param(req, "kg", v, sizeof(v)) && atof(v) > 0) pre.kg = atof(v);
@@ -208,34 +212,33 @@ static void handle(WiFiClient &c) {
         }
         send_head(c, "application/json", 11);
         c.print("{\"ok\":true}");
-        return;
-    }
-    if (req.startsWith("GET / ") || req.startsWith("GET /index")) {
+    } else if (starts(req, "GET / ") || starts(req, "GET /index")) {
         send_head(c, "text/html; charset=utf-8", sizeof(WEB_PAGE) - 1);
-        const char *p = WEB_PAGE;
-        size_t left = sizeof(WEB_PAGE) - 1;
-        while (left && c.connected()) {
-            int sent = c.write((const uint8_t *)p, min(left, (size_t)2048));
-            if (sent <= 0) break;
-            p += sent;
-            left -= sent;
-        }
-        return;
+        c.write(WEB_PAGE, sizeof(WEB_PAGE) - 1);
+    } else {
+        send_404(c);
     }
-    c.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 }
 
 static void web_loop() {
+    static TCPSocket listener;
+    listener.open(WiFi.getNetwork());
+    int on = 1;
+    listener.setsockopt(NSAPI_SOCKET, NSAPI_REUSEADDR, &on, sizeof(on));
+    listener.bind(80);
+    listener.listen(4);
+    listener.set_blocking(true);
     while (true) {
-        WiFiClient c = server.available();
-        if (!c) {
-            rtos::ThisThread::sleep_for(5);
+        nsapi_error_t err;
+        TCPSocket *s = listener.accept(&err);
+        if (!s) {
+            rtos::ThisThread::sleep_for(10);
             continue;
         }
-        c.setTimeout(500);
+        s->set_timeout(3000);
+        Conn c{s};
         handle(c);
-        c.flush();
-        c.stop();
+        s->close();  // also frees sockets created by accept()
     }
 }
 
@@ -301,6 +304,7 @@ static void read_battery() {
 }
 
 void setup() {
+    osThreadSetPriority(osThreadGetId(), osPriorityAboveNormal);
     Serial.begin(115200);
     pinMode(LEDR, OUTPUT);
     pinMode(LEDG, OUTPUT);
@@ -336,7 +340,6 @@ void setup() {
 
     if (WiFi.beginAP(AP_SSID, AP_PASS) == WL_AP_LISTENING) {
         delay(1000);
-        server.begin();
         web_thread.start(web_loop);
         wifi_ok = true;
         Serial.print("Wi-Fi \"" AP_SSID "\" up, open http://");

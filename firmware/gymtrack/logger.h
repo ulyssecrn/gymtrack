@@ -7,8 +7,8 @@
 // Record = 16 bytes: uint32 t_ms, int16 acc[3] (1/8192 g), int16 gyro[3] (1/16.384 deg/s).
 // 104 Hz -> 1.7 KB/s -> about 2 h of recordings in total.
 //
-// Writes happen in a low-priority thread (a sector erase takes ~40 ms, which
-// would otherwise stall the 104 Hz sampling).
+// Writes happen in a separate thread below the IMU loop (a sector erase takes
+// ~40 ms, which would otherwise stall the 104 Hz sampling).
 #pragma once
 #include <Arduino.h>
 #include <BlockDevice.h>
@@ -126,7 +126,7 @@ class Logger {
     volatile int pending = 0;  // buffers waiting for the writer
     volatile int to_write = 0;
     uint32_t rec_start = 0, wr_off = 0, reserve_off = 0;
-    rtos::Thread thread{osPriorityBelowNormal, 4096};
+    rtos::Thread thread{osPriorityNormal, 4096};  // not below the core's socket reader threads
     rtos::Semaphore sem{0};
 
     static int16_t clamp16(float v) { return v > 32767 ? 32767 : (v < -32768 ? -32768 : (int16_t)lrintf(v)); }
