@@ -54,8 +54,8 @@ The network stack in the Arduino core has only 4 sockets in total. The access po
 1. **Preprocessing** (`preproc.h`). The IMU runs at 104 Hz.
    - Gravity is removed by tracking it with the gyro, a complementary filter. RecGym's acceleration has gravity removed even while the wrist rotates, so a plain high-pass filter would not match.
    - Every 5 samples are averaged, giving about 20 Hz like RecGym.
-   - Axes are reordered to RecGym's: forearm, across the wrist, out of the wrist.
-   - Values are scaled to RecGym units.
+   - Axes: the Nicla's axes line up with RecGym's, with X and Y mirrored (the sensor turned 180° flat on the wrist). This was found from our first recordings, below.
+   - Values are scaled to RecGym units: 0.15 per g and 1/1350 per deg/s.
 2. **Classifier.** The default is our Edge Impulse model, stored as `firmware/libraries/exercise_recognition_inferencing.zip`. It takes 2 s windows at 20 Hz, Spectral Analysis on all 6 RecGym axes, and a neural network, and runs in 1.8 ms on the M7. Install the library with `arduino-cli lib install --zip-path` (or unzip it into `~/Arduino/libraries`). Comment out `#define USE_EI` in `gymtrack.ino` to use our own model instead, described below (`classifier.h`, `model/train_recgym.py`). Every 0.5 s our model looks at the last 3 s.
    - Classes: ArmCurl / BenchPress / Squat / Other. Other is RecGym's Null plus walking, running and the leg machines.
    - Inputs are 51 hand-made features: per-axis std, 5 band powers, and |correlation| between axes. All are sign-invariant, so the unknown RecGym axis signs, and wearing it on the left wrist, do not matter.
@@ -100,7 +100,16 @@ On all 50 sessions, the Edge Impulse model finds the sets: curl 140/145, bench 1
 
 ## To do with our first recordings
 
-- **Calibrate the unit scale.** Run `g++ -O2 -Ifirmware/gymtrack tools/replay.cpp -o data/replay && ./data/replay curl.csv`. It prints our signal size against RecGym's for each exercise and says how to adjust `ka`/`kg`. You can set them live under "Calibration" on the page, or change the defaults in `preproc.h`.
+- **Calibrate the unit scale.** Done for curls on 2026-11-30. On curls the main rotation axis (Y), then Z, then X match RecGym's order, so there's no axis swap. The scale is 94 deg/s = RecGym 0.070. With X and Y mirrored and acc at 0.15/g, replay (`tools/replay.cpp`, build with `-DUSE_EI` against `data/ei_native/libei.a`) gives this with the Edge Impulse model:
+
+  | Recording | Result |
+  |---|---|
+  | Curls | 91 % of windows arm curl, 10/10 reps |
+  | Bench mimic (lying, no bar) | a bench press set, 11 reps for 10 done |
+  | 30 s walking and moving | 89 % Other, no false set |
+  | Squats, hands at chest | counted as bench (10 reps) |
+
+  RecGym's squats rotate the wrist a lot (about 110 deg/s), ours almost not at all, so their squat style was probably different.
 - **Check rep counts** against hand counts with `replay`. Retune `rep_cfg` in `tracker.h` if needed; bench press is the weakest.
 - **Fine-tune on our own data.** Add our recordings to training, or retrain in Edge Impulse on our CSVs.
 

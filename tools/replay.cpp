@@ -22,6 +22,9 @@ int main(int argc, char **argv) {
     static Preproc pre;
     static Tracker tr;
     if (argc >= 4) { pre.ka = atof(argv[2]); pre.kg = atof(argv[3]); }
+#ifdef USE_EI
+    if (getenv("OWN")) tr.use_ei = false;
+#endif
     char line[256];
     fgets(line, sizeof(line), f);  // header
     double t, a[3], w[3], prev_t = -1;
@@ -31,14 +34,19 @@ int main(int argc, char **argv) {
     double sum_ratio[3][6] = {{0}};
     int n_ratio[3] = {0};
     int last_ex = -1, last_reps = 0;
+    int win_counts[4] = {0};
     while (fgets(line, sizeof(line), f)) {
         if (sscanf(line, "%lf,%lf,%lf,%lf,%lf,%lf,%lf", &t, &a[0], &a[1], &a[2], &w[0], &w[1], &w[2]) != 7) continue;
         float af[3] = {(float)a[0], (float)a[1], (float)a[2]}, wf[3] = {(float)w[0], (float)w[1], (float)w[2]};
+        // FLIP=bitmask: mirror Nicla axis i (acc and gyro) before preprocessing, to test RecGym axis signs
+        static int flip = getenv("FLIP") ? atoi(getenv("FLIP")) : 0;
+        for (int i = 0; i < 3; i++)
+            if (flip >> i & 1) { af[i] = -af[i]; wf[i] = -wf[i]; }
         float dt = prev_t < 0 ? 1.0f / 104 : (float)(t - prev_t) / 1000.0f;
         prev_t = t;
         float s[6];
         if (!pre.push(af, wf, dt, s)) continue;
-        tr.push(s, (uint32_t)t);
+        if (tr.push(s, (uint32_t)t)) win_counts[tr.win_class]++;
         for (int c = 0; c < 6; c++) buf[nb % WIN][c] = s[c];
         nb++;
         if (++n20 % 10 == 0 && nb >= WIN && tr.win_class < 3 && tr.prob[tr.win_class] > 0.6f) {
@@ -63,6 +71,9 @@ int main(int argc, char **argv) {
         }
     }
     tr.finish();
+    int tot = win_counts[0] + win_counts[1] + win_counts[2] + win_counts[3];
+    printf("\nwindows classified as: ArmCurl %d%%  BenchPress %d%%  Squat %d%%  Other %d%%\n", 100 * win_counts[0] / tot,
+           100 * win_counts[1] / tot, 100 * win_counts[2] / tot, 100 * win_counts[3] / tot);
     printf("\nsets:\n");
     for (int k = 0; k < tr.n_sets && k < MAX_SETS; k++)
         printf("  %-10s %2d reps  %5.1f-%5.1f s\n", NAMES[tr.sets[k].ex], tr.sets[k].reps,
