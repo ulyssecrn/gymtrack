@@ -11,9 +11,10 @@ cad/                 3D-printed case: base (battery + band lugs), tray (board), 
 data/                not in git: RecGym.csv, recordings, build output
 ```
 
-<p>
-<img src="docs/webpage.png" width="260" alt="Phone page">
-<img src="docs/renders/case_exploded.png" width="420" alt="Case, exploded: base with band lugs, board tray, lid">
+<p align="center">
+<img src="docs/webpage.png" height="420" alt="Phone page">
+&nbsp;&nbsp;
+<img src="docs/renders/case_exploded.png" height="420" alt="Case, exploded: base with band lugs, board tray, lid">
 </p>
 
 The phone page (example data) and the case. Blue is the base: battery and 20 mm band lugs, with M2 screws. Orange is the tray for the board. Grey is the lid, with the camera and reset-pin holes. More renders are in `docs/renders/`. Photos of the printed case go in `docs/`.
