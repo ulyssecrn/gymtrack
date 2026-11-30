@@ -47,13 +47,15 @@ a{color:var(--acc)}
 const EX=['Arm curl','Bench press','Squat','Other'];
 let st=null,calSet=0;
 const $=id=>document.getElementById(id);
+// the board has very few sockets and may drop a kept-alive connection: retry
+async function f(p){for(let i=0;i<3;i++){try{return await fetch(p)}catch(e){await new Promise(r=>setTimeout(r,250))}}throw new Error('unreachable')}
 const fmt=s=>s>=60?Math.floor(s/60)+'m'+String(Math.round(s%60)).padStart(2,'0'):Math.round(s)+'s';
-async function get(p){try{await fetch(p)}catch(e){}poll(1)}
+async function get(p){try{await f(p)}catch(e){}poll(1)}
 function tog(){get('/api/infer?on='+(st&&st.inf?0:1))}
 lab.onchange=()=>{custom.style.display=lab.value=='custom'?'':'none'};
 function rec(){if(st&&st.log.on)get('/api/log/stop');else{const l=lab.value=='custom'?custom.value:lab.value;get('/api/log/start?label='+encodeURIComponent(l||'unlabeled'))}}
 async function dl(i,name){
-  const b=await(await fetch('/api/log/'+i+'.bin')).arrayBuffer(),d=new DataView(b),n=b.byteLength>>4;
+  const b=await(await f('/api/log/'+i+'.bin')).arrayBuffer(),d=new DataView(b),n=b.byteLength>>4;
   const out=['timestamp,accX,accY,accZ,gyrX,gyrY,gyrZ'];const t0=n?d.getUint32(0,true):0;
   for(let k=0;k<n;k++){const o=k*16,r=[d.getUint32(o,true)-t0];
     for(let j=0;j<3;j++)r.push((d.getInt16(o+4+2*j,true)/8192).toFixed(4));
@@ -74,7 +76,7 @@ function render(){
 }
 let timer;
 async function poll(once){clearTimeout(timer);
-  try{st=await(await fetch('/api/state')).json();render();$('conn').style.background='var(--ok)'}catch(e){$('conn').style.background='var(--bad)'}
+  try{st=await(await f('/api/state')).json();render();$('conn').style.background='var(--ok)'}catch(e){$('conn').style.background='var(--bad)'}
   timer=setTimeout(poll,700)}
 poll();
 </script></body></html>

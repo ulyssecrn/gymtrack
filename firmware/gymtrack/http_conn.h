@@ -20,3 +20,11 @@ struct Conn {
     }
     void print(const char *str) { write(str, strlen(str)); }
 };
+
+// One kept-alive client connection and its partial request.
+struct Slot {
+    TCPSocket *s = nullptr;
+    char buf[768];
+    int n = 0;
+    uint32_t last = 0;
+};

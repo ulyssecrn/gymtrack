@@ -135,12 +135,12 @@ static void send_head(Conn &c, const char *type, long len) {
     char h[160];
     snprintf(h, sizeof(h),
              "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %ld\r\n"
-             "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+             "Cache-Control: no-store\r\nConnection: keep-alive\r\n\r\n",
              type, len);
     c.print(h);
 }
 
-static void send_404(Conn &c) { c.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); }
+static void send_404(Conn &c) { c.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n"); }
 
 static void send_log(Conn &c, int i) {
     static uint8_t chunk[2048];
@@ -159,20 +159,8 @@ static char last_req[48] = "";
 
 static bool starts(const char *s, const char *prefix) { return strncmp(s, prefix, strlen(prefix)) == 0; }
 
-static void handle(Conn &c) {
-    // read until the end of the headers (we only need the request line)
-    static char req[768];
-    int n = 0;
-    while (n < (int)sizeof(req) - 1) {
-        nsapi_size_or_error_t r = c.s->recv(req + n, sizeof(req) - 1 - n);
-        if (r <= 0) break;
-        n += r;
-        req[n] = 0;
-        if (strstr(req, "\r\n\r\n")) break;
-    }
-    req[n] = 0;
-    char *eol = strpbrk(req, "\r\n");
-    if (eol) *eol = 0;
+// req: the request line (headers already consumed)
+static void handle(Conn &c, char *req) {
     http_requests++;
     strncpy(last_req, req, sizeof(last_req) - 1);
     if (!starts(req, "GET /api/state")) {  // the page polls state twice a second
@@ -220,6 +208,20 @@ static void handle(Conn &c) {
     }
 }
 
+// The core's lwIP is built with only 4 sockets in total (MBED_CONF_LWIP_SOCKET_MAX):
+// the access point's DHCP server and our listener take two, leaving two. So keep
+// one client connection alive and reuse it, and when a new connection arrives
+// (in the last free socket), drop the old one. Browsers retry a GET on a fresh
+// connection when a kept-alive one is closed, and the page retries its polling.
+#define MAX_CLIENTS 1
+static Slot clients[MAX_CLIENTS];
+
+static void drop(Slot &cl) {
+    cl.s->close();  // also frees sockets created by accept()
+    cl.s = nullptr;
+    cl.n = 0;
+}
+
 static void web_loop() {
     static TCPSocket listener;
     listener.open(WiFi.getNetwork());
@@ -227,18 +229,70 @@ static void web_loop() {
     listener.setsockopt(NSAPI_SOCKET, NSAPI_REUSEADDR, &on, sizeof(on));
     listener.bind(80);
     listener.listen(4);
-    listener.set_blocking(true);
+    listener.set_blocking(false);
     while (true) {
+        bool busy = false;
+        uint32_t now = millis();
+
         nsapi_error_t err;
-        TCPSocket *s = listener.accept(&err);
-        if (!s) {
-            rtos::ThisThread::sleep_for(10);
-            continue;
+        TCPSocket *ns = listener.accept(&err);
+        if (ns) {
+            int slot = -1, oldest = 0;
+            for (int i = 0; i < MAX_CLIENTS; i++) {
+                if (!clients[i].s) slot = i;
+                else if (clients[i].last < clients[oldest].last) oldest = i;
+            }
+            if (slot < 0) {
+                drop(clients[oldest]);
+                slot = oldest;
+            }
+            ns->set_blocking(false);
+            clients[slot].s = ns;
+            clients[slot].n = 0;
+            clients[slot].last = now;
+            busy = true;
         }
-        s->set_timeout(3000);
-        Conn c{s};
-        handle(c);
-        s->close();  // also frees sockets created by accept()
+
+        for (Slot &cl : clients) {
+            if (!cl.s) continue;
+            nsapi_size_or_error_t r = cl.s->recv(cl.buf + cl.n, sizeof(cl.buf) - 1 - cl.n);
+            if (r == 0 || (r < 0 && r != NSAPI_ERROR_WOULD_BLOCK)) {  // peer closed or error
+                drop(cl);
+                continue;
+            }
+            if (r > 0) {
+                cl.n += r;
+                cl.buf[cl.n] = 0;
+                cl.last = now;
+                busy = true;
+            } else if (now - cl.last > 10000) {  // idle for 10 s
+                drop(cl);
+                continue;
+            }
+            char *end = strstr(cl.buf, "\r\n\r\n");
+            if (!end && cl.n >= (int)sizeof(cl.buf) - 1) {  // oversized headers
+                drop(cl);
+                continue;
+            }
+            if (!end) continue;
+            // one complete request: cut the request line, answer, keep the rest
+            int used = end + 4 - cl.buf;
+            char line[200];
+            int ll = strcspn(cl.buf, "\r\n");
+            if (ll > (int)sizeof(line) - 1) ll = sizeof(line) - 1;
+            memcpy(line, cl.buf, ll);
+            line[ll] = 0;
+            memmove(cl.buf, cl.buf + used, cl.n - used + 1);
+            cl.n -= used;
+            cl.s->set_blocking(true);
+            cl.s->set_timeout(3000);
+            Conn c{cl.s};
+            handle(c, line);
+            cl.s->set_blocking(false);
+            cl.last = millis();
+            if (!c.ok) drop(cl);
+        }
+        if (!busy) rtos::ThisThread::sleep_for(5);
     }
 }
 
