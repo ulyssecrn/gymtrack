@@ -10,7 +10,11 @@
 //
 // Serial (115200) commands: s = state JSON, i1/i0 = detection on/off,
 // l<label> = start recording, L = stop recording, c = clear sets, t = model self-test,
-// d<i> = check recording i.
+// d<i> = check recording i, w = Wi-Fi status.
+
+// Classifier: Edge Impulse library (firmware/libraries/exercise_recognition_inferencing.zip)
+// or, with this line commented out, our own model from model/train_recgym.py.
+#define USE_EI
 
 #include <Arduino_LSM6DSOX.h>
 #include <WiFi.h>
@@ -63,6 +67,11 @@ static void build_state() {
     state_mutex.lock();
     jp("{\"up\":%lu,\"imu_hz\":%.1f,\"bat\":{\"v\":%.3f,\"pct\":%d,\"ma\":%d,\"chg\":%d},", now / 1000,
        imu_rate, bat.v, bat.pct, bat.ma, bat.chg);
+#ifdef USE_EI
+    jp("\"model\":\"edge-impulse\",");
+#else
+    jp("\"model\":\"own\",");
+#endif
     jp("\"inf\":%d,\"wc\":%d,\"p\":[%.3f,%.3f,%.3f,%.3f],", infer_on ? 1 : 0, tracker.win_class,
        tracker.prob[0], tracker.prob[1], tracker.prob[2], tracker.prob[3]);
     jp("\"set\":{\"ex\":%d,\"reps\":%d,\"t\":%.1f},", tracker.cur_ex, tracker.reps(),
@@ -147,8 +156,17 @@ static void send_log(WiFiClient &c, int i) {
     }
 }
 
+volatile uint32_t http_requests = 0;
+static char last_req[48] = "";
+
 static void handle(WiFiClient &c) {
     String req = c.readStringUntil('\n');
+    http_requests++;
+    strncpy(last_req, req.c_str(), sizeof(last_req) - 1);
+    if (!req.startsWith("GET /api/state")) {  // the page polls state twice a second
+        Serial.print("http: ");
+        Serial.println(req);
+    }
     uint32_t t = millis();
     while (c.connected() && millis() - t < 300) {  // drain headers
         String h = c.readStringUntil('\n');
@@ -245,6 +263,33 @@ static void self_test() {
     Serial.print(", inference ");
     Serial.print(micros() - t0);
     Serial.println(" us");
+#ifdef USE_EI
+    // Edge Impulse model on the same RecGym windows (last 2 s of each), expected
+    // ArmCurl, BenchPress, Squat, Other
+    for (int k = 0; k < MODEL_N_TEST; k++) {
+        static float buf[EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE];
+        memcpy(buf, &MODEL_TEST_WIN[(k * WIN + WIN - EI_CLASSIFIER_RAW_SAMPLE_COUNT) * N_CH], sizeof(buf));
+        signal_t sig;
+        numpy::signal_from_buffer(buf, EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE, &sig);
+        ei_impulse_result_t res = {0};
+        t0 = micros();
+        int err = run_classifier(&sig, &res, false);
+        uint32_t us = micros() - t0;
+        Serial.print("EI test window ");
+        Serial.print(MODEL_CLASSES[k]);
+        Serial.print(": err ");
+        Serial.print(err);
+        for (int c = 0; c < 4; c++) {
+            Serial.print(' ');
+            Serial.print(res.classification[c].label);
+            Serial.print('=');
+            Serial.print(res.classification[c].value, 2);
+        }
+        Serial.print("  ");
+        Serial.print(us);
+        Serial.println(" us");
+    }
+#endif
 }
 
 // ---------- setup / loop ----------
@@ -357,6 +402,17 @@ static void serial_commands() {
             state_mutex.unlock();
         } else if (line[0] == 't') {
             self_test();
+        } else if (line[0] == 'w') {
+            Serial.print("wifi ok ");
+            Serial.print(wifi_ok);
+            Serial.print(", status ");
+            Serial.print(WiFi.status());
+            Serial.print(", ip ");
+            Serial.print(WiFi.localIP());
+            Serial.print(", http requests ");
+            Serial.print(http_requests);
+            Serial.print(", last: ");
+            Serial.println(last_req);
         } else if (line[0] == 'd') {
             dump_log(atoi(line + 1));
         }

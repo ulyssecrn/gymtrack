@@ -43,7 +43,7 @@ The serial console (115200) also takes commands: `s` state, `i1`/`i0` detection 
    - Every 5 samples are averaged, giving about 20 Hz like RecGym.
    - Axes are reordered to RecGym's: forearm, across the wrist, out of the wrist.
    - Values are scaled to RecGym units.
-2. **Classifier** (`classifier.h`, `model/train_recgym.py`). Every 0.5 s it looks at the last 3 s.
+2. **Classifier.** The default is our Edge Impulse model, stored as `firmware/libraries/exercise_recognition_inferencing.zip`. It takes 2 s windows at 20 Hz, Spectral Analysis on all 6 RecGym axes, and a neural network, and runs in 1.8 ms on the M7. Install the library with `arduino-cli lib install --zip-path` (or unzip it into `~/Arduino/libraries`). Comment out `#define USE_EI` in `gymtrack.ino` to use our own model instead, described below (`classifier.h`, `model/train_recgym.py`). Every 0.5 s our model looks at the last 3 s.
    - Classes: ArmCurl / BenchPress / Squat / Other. Other is RecGym's Null plus walking, running and the leg machines.
    - Inputs are 51 hand-made features: per-axis std, 5 band powers, and |correlation| between axes. All are sign-invariant, so the unknown RecGym axis signs, and wearing it on the left wrist, do not matter.
    - The network is a small MLP (51-32-16-4), about 1.2 ms per inference on the M7.
