@@ -102,3 +102,9 @@ On all 50 sessions, the Edge Impulse model finds the sets: curl 140/145, bench 1
 - **Calibrate the unit scale.** Run `g++ -O2 -Ifirmware/gymtrack tools/replay.cpp -o data/replay && ./data/replay curl.csv`. It prints our signal size against RecGym's for each exercise and says how to adjust `ka`/`kg`. You can set them live under "Calibration" on the page, or change the defaults in `preproc.h`.
 - **Check rep counts** against hand counts with `replay`. Retune `rep_cfg` in `tracker.h` if needed; bench press is the weakest.
 - **Fine-tune on our own data.** Add our recordings to training, or retrain in Edge Impulse on our CSVs.
+
+## Credits
+
+- **RecGym dataset:** S. Bian and P. Lukowicz, "RecGym: Gym Workouts Recognition Dataset with IMU and Capacitive Sensor", UCI Machine Learning Repository, 2025, https://doi.org/10.24432/C5PW4K. Licensed CC BY 4.0. Both classifiers are trained on its wrist data, and the simulator replays it. Introductory paper: S. Bian, V. F. Rey, S. Yuan and P. Lukowicz, "The Contribution of Human Body Capacitance/Body-Area Electric Field To Individual and Collaborative Activity Recognition", ABC 2025, https://arxiv.org/abs/2503.06311.
+- **Edge Impulse:** the default classifier was trained and exported with [Edge Impulse](https://edgeimpulse.com). The library in `firmware/libraries/` includes the Edge Impulse SDK, TensorFlow Lite Micro and CMSIS under their own licenses, which are included in the zip.
+- **Arduino:** the Nicla Vision core and the Arduino_LSM6DSOX and Arduino_PowerManagement libraries.
