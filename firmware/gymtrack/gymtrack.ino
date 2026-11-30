@@ -10,7 +10,8 @@
 //
 // Serial (115200) commands: s = state JSON, i1/i0 = detection on/off,
 // l<label> = start recording, L = stop recording, c = clear sets, t = model self-test,
-// d<i> = check recording i, w = Wi-Fi status.
+// d<i> = check recording i, D<i> = print recording i as CSV, w = Wi-Fi status,
+// m1/m0 = Edge Impulse / own model.
 
 // Classifier: Edge Impulse library (firmware/libraries/exercise_recognition_inferencing.zip)
 // or, with this line commented out, our own model from model/train_recgym.py.
@@ -69,7 +70,7 @@ static void build_state() {
     jp("{\"up\":%lu,\"imu_hz\":%.1f,\"bat\":{\"v\":%.3f,\"pct\":%d,\"ma\":%d,\"chg\":%d},", now / 1000,
        imu_rate, bat.v, bat.pct, bat.ma, bat.chg);
 #ifdef USE_EI
-    jp("\"model\":\"edge-impulse\",");
+    jp("\"model\":\"%s\",", tracker.use_ei ? "edge-impulse" : "own");
 #else
     jp("\"model\":\"own\",");
 #endif
@@ -192,6 +193,13 @@ static void handle(Conn &c, char *req) {
             logger.stop(millis());
         } else if (starts(req, "GET /api/log/clear")) {
             logger.clear();
+        } else if (starts(req, "GET /api/model") && query_param(req, "ei", v, sizeof(v))) {
+            state_mutex.lock();
+#ifdef USE_EI
+            tracker.finish();
+            tracker.use_ei = v[0] == '1';
+#endif
+            state_mutex.unlock();
         } else if (starts(req, "GET /api/cal")) {
             state_mutex.lock();
             if (query_param(req, "ka", v, sizeof(v)) && atof(v) > 0) pre.ka = atof(v);
@@ -404,6 +412,33 @@ void setup() {
     led(LEDB, false);
 }
 
+// print recording i as CSV (same format as the page's download), for tools/pull_logs.py
+static void csv_log(int i) {
+    if (i < 0 || i >= logger.n_logs) {
+        Serial.println("no such recording");
+        return;
+    }
+    Serial.print("BEGIN ");
+    Serial.print(i);
+    Serial.print(' ');
+    Serial.print(logger.dir[i].label);
+    Serial.print(' ');
+    Serial.println(logger.dir[i].n);
+    Serial.println("timestamp,accX,accY,accZ,gyrX,gyrY,gyrZ");
+    LogRecord r;
+    uint32_t t0 = 0;
+    char line[96];
+    for (uint32_t k = 0; k < logger.dir[i].n; k++) {
+        logger.read(i, k * sizeof(r), &r, sizeof(r));
+        if (!k) t0 = r.t_ms;
+        snprintf(line, sizeof(line), "%lu,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f", (unsigned long)(r.t_ms - t0),
+                 r.acc[0] / 8192.0f, r.acc[1] / 8192.0f, r.acc[2] / 8192.0f, r.gyr[0] / 16.384f,
+                 r.gyr[1] / 16.384f, r.gyr[2] / 16.384f);
+        Serial.println(line);
+    }
+    Serial.println("END");
+}
+
 // check a recording: first records and the largest gap between samples
 static void dump_log(int i) {
     if (i < 0 || i >= logger.n_logs) {
@@ -470,6 +505,15 @@ static void serial_commands() {
             Serial.print(http_requests);
             Serial.print(", last: ");
             Serial.println(last_req);
+        } else if (line[0] == 'm') {
+            state_mutex.lock();
+#ifdef USE_EI
+            tracker.finish();
+            tracker.use_ei = line[1] == '1';
+#endif
+            state_mutex.unlock();
+        } else if (line[0] == 'D') {
+            csv_log(atoi(line + 1));
         } else if (line[0] == 'd') {
             dump_log(atoi(line + 1));
         }

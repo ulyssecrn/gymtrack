@@ -16,7 +16,11 @@
 #ifdef USE_EI
 // Edge Impulse model (our EI project): 2 s window, 20 Hz, same RecGym
 // units and axes. Labels are ArmCurl, BenchPress, Null, Squat.
+#ifdef ARDUINO
 #include <exercise_recognition_inferencing.h>
+#else  // PC build (tools/ei_native)
+#include "edge-impulse-sdk/classifier/ei_run_classifier.h"
+#endif
 #endif
 
 #define HIST 512   // 25.6 s of 20 Hz history
@@ -99,6 +103,9 @@ class Tracker {
     int n_end = 6;
     float p_keep = 0.15f;  // a window keeps the set alive if its exercise has at least this probability
     int min_reps = 3;  // shorter "sets" are dropped as false positives
+#ifdef USE_EI
+    bool use_ei = true;  // false = our own model (classifier.h)
+#endif
 
     // live state (read by the web page)
     float prob[4] = {0, 0, 0, 1};
@@ -151,22 +158,23 @@ class Tracker {
         float win[WIN][N_CH], f[MODEL_N_FEAT];
         for (int k = 0; k < WIN; k++) memcpy(win[k], at(WIN - 1 - k), sizeof(float) * 6);
 #ifdef USE_EI
-        static float buf[EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE];
-        const int n = EI_CLASSIFIER_RAW_SAMPLE_COUNT;
-        for (int k = 0; k < n; k++) memcpy(&buf[k * 6], at(n - 1 - k), sizeof(float) * 6);
-        signal_t sig;
-        numpy::signal_from_buffer(buf, EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE, &sig);
-        ei_impulse_result_t res = {0};
-        if (run_classifier(&sig, &res, false) == EI_IMPULSE_OK) {
-            static const int to_ours[4] = {0, 1, 3, 2};  // EI label order -> ours
-            for (int c = 0; c < 4; c++) prob[to_ours[c]] = res.classification[c].value;
-        }
-        (void)win;
-        (void)f;
-#else
-        compute_features(win, f);
-        mlp_predict(f, prob);
+        if (use_ei) {
+            static float buf[EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE];
+            const int n = EI_CLASSIFIER_RAW_SAMPLE_COUNT;
+            for (int k = 0; k < n; k++) memcpy(&buf[k * 6], at(n - 1 - k), sizeof(float) * 6);
+            signal_t sig;
+            numpy::signal_from_buffer(buf, EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE, &sig);
+            ei_impulse_result_t res = {0};
+            if (run_classifier(&sig, &res, false) == EI_IMPULSE_OK) {
+                static const int to_ours[4] = {0, 1, 3, 2};  // EI label order -> ours
+                for (int c = 0; c < 4; c++) prob[to_ours[c]] = res.classification[c].value;
+            }
+        } else
 #endif
+        {
+            compute_features(win, f);
+            mlp_predict(f, prob);
+        }
         windows++;
         win_class = 0;
         for (int c = 1; c < 4; c++)

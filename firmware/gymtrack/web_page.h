@@ -39,7 +39,8 @@ a{color:var(--acc)}
 <table style="margin-top:8px"><tbody id="logs"></tbody></table>
 <div class="row" style="margin-top:10px"><button class="off" onclick="if(confirm('Delete ALL recordings?'))get('/api/log/clear')">Delete all</button></div></div>
 
-<div class="card"><details><summary class="mut">Calibration</summary>
+<div class="card"><details><summary class="mut">Settings</summary>
+<p class="mut">Model</p><div class="row"><select id="model" onchange="get('/api/model?ei='+(this.value=='edge-impulse'?1:0))"><option value="edge-impulse">Edge Impulse</option><option value="own">Own (RecGym MLP)</option></select></div>
 <p class="mut">RecGym units per g (acc) and per deg/s (gyro).</p>
 <div class="row"><input id="ka" size="8"><input id="kg" size="8"><button class="off" onclick="get('/api/cal?ka='+ka.value+'&kg='+kg.value)">Set</button></div></details></div>
 
@@ -73,6 +74,7 @@ function render(){
   $('loginfo').textContent=(L.on?'● recording '+L.label+' '+fmt(L.t)+' · '+L.n+' samples'+(L.full?' · FLASH FULL':''):'not recording')+' · '+(L.free/1048576).toFixed(1)+' MB free';
   $('logs').innerHTML=st.logs.map(l=>`<tr><td>#${l[0]} ${l[1]}</td><td>${fmt(l[2])}</td><td><a href="#" onclick="dl(${l[0]},'${l[1]}_${l[0]}');return false">CSV</a></td></tr>`).join('');
   if(!calSet){ka.value=st.ka;kg.value=st.kg;calSet=1}
+  if(document.activeElement!==model)model.value=st.model;
 }
 let timer;
 async function poll(once){clearTimeout(timer);

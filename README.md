@@ -11,6 +11,13 @@ cad/                 3D-printed case: base (battery + band lugs), tray (board), 
 data/                not in git: RecGym.csv, recordings, build output
 ```
 
+<p>
+<img src="docs/webpage.png" width="260" alt="Phone page">
+<img src="docs/renders/case_exploded.png" width="420" alt="Case, exploded: base with band lugs, board tray, lid">
+</p>
+
+The phone page (example data) and the case. Blue is the base: battery and 20 mm band lugs, with M2 screws. Orange is the tray for the board. Grey is the lid, with the camera and reset-pin holes. More renders are in `docs/renders/`. Photos of the printed case go in `docs/`.
+
 ## Use it
 
 1. Turn it on and join Wi-Fi **GymTrack**, password `gymtrack123`.
@@ -20,6 +27,7 @@ From the page you can:
 
 - **Live:** start or stop detection, see the current set and its rep count, and watch the classifier's output.
 - **Sets:** the sets done so far (exercise, reps, duration, seconds per rep).
+- **Settings:** switch between the Edge Impulse model and our own model, and set the unit scale.
 - **Record data:** pick a label, then Start/Stop. Recordings stay in flash across reboots. The CSV link downloads `timestamp(ms),accX,accY,accZ (g),gyrX,gyrY,gyrZ (deg/s)` at 104 Hz. That is the format for Edge Impulse and for `tools/replay`.
 
 LEDs: blue while booting, red while recording, green flash on each rep.
@@ -34,7 +42,11 @@ arduino-cli upload  -b arduino:mbed_nicla:nicla_vision -p /dev/ttyACM0 --input-d
 
 Flashing Edge Impulse firmware erases the Wi-Fi firmware in the QSPI flash. If serial then says "Failed to mount the filesystem containing the WiFi firmware", run the core's `STM32H747_System/WiFiFirmwareUpdater` example once.
 
-The serial console (115200) also takes commands: `s` state, `i1`/`i0` detection on/off, `l<label>`/`L` record, `d<i>` check recording i, `t` model self-test. Use `python3 tools/serial_term.py /dev/ttyACM0 10 s` to send them.
+The serial console (115200) also takes commands: `s` state, `i1`/`i0` detection on/off, `l<label>`/`L` record, `d<i>` check recording i, `t` model self-test. Use `python3 tools/serial_term.py /dev/ttyACM0 10 s` to send them. `D<i>` prints recording i as CSV, and `m1`/`m0` switch between the Edge Impulse model and ours.
+
+To copy all recordings to the laptop over USB: `python3 tools/pull_logs.py /dev/ttyACM0 data/recordings`.
+
+The network stack in the Arduino core has only 4 sockets in total. The access point's DHCP server and the web server use 2, so the server keeps one browser connection alive at a time. Use the page from one phone at a time.
 
 ## How it works
 
@@ -72,6 +84,18 @@ python3 tools/export_sessions.py data/RecGym.csv data/wrist_sessions.bin
 g++ -O2 -Ifirmware/gymtrack tools/sim.cpp -o data/sim && ./data/sim data/wrist_sessions.bin > data/sets.csv
 python3 tools/eval_sim.py data/sets.csv data/wrist_sessions.bin
 ```
+
+### Edge Impulse model on the same simulator
+
+`tools/ei_native/build.sh` builds the Edge Impulse library for the PC. Link the simulator against it with `-DUSE_EI`:
+
+```sh
+tools/ei_native/build.sh path/to/exercise_recognition_inferencing
+L=path/to/exercise_recognition_inferencing/src
+g++ -std=c++17 -O2 -DUSE_EI -DEI_PORTING_ARDUINO=0 -Ifirmware/gymtrack -I$L tools/sim.cpp data/ei_native/libei.a -o data/sim_ei
+```
+
+On all 50 sessions, the Edge Impulse model finds the sets: curl 140/145, bench 150/151, squat 264/264. It also triggers many extra sets: 29 curl, 156 bench and 133 squat. Its Null class has only RecGym's rest periods, so walking, running and the leg machines look like exercises to it. Extra bench detections also merge into real sets, so bench reps come out at a median of 29. Our model was trained with all of those activities as "Other" and gives 6/7/17 extra sets on the same run. Its numbers are also on training subjects, so they are optimistic for both models.
 
 ## To do with our first recordings
 
