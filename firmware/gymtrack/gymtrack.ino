@@ -29,6 +29,7 @@
 
 #define AP_SSID "GymTrack"
 #define AP_PASS "gymtrack123"
+static char ap_ssid[16] = AP_SSID;  // + board number, see load_board_id()
 #define IMU_HZ 104.0f
 
 Tracker tracker;
@@ -67,7 +68,8 @@ static void build_state() {
     jlen = 0;
     uint32_t now = millis();
     state_mutex.lock();
-    jp("{\"up\":%lu,\"imu_hz\":%.1f,\"bat\":{\"v\":%.3f,\"pct\":%d,\"ma\":%d,\"chg\":%d},", now / 1000,
+    jp("{\"name\":\"%s\",", ap_ssid);
+    jp("\"up\":%lu,\"imu_hz\":%.1f,\"bat\":{\"v\":%.3f,\"pct\":%d,\"ma\":%d,\"chg\":%d},", now / 1000,
        imu_rate, bat.v, bat.pct, bat.ma, bat.chg);
 #ifdef USE_EI
     jp("\"model\":\"%s\",", tracker.use_ei ? "edge-impulse" : "own");
@@ -369,6 +371,28 @@ static void read_battery() {
     bat.chg = (int)charger.getState();
 }
 
+// ---------- board number: Wi-Fi "GymTrack<n>", so several prototypes can run side by side ----------
+// Stored in the QSPI sector just below the recordings (unused by the Wi-Fi firmware
+// and the log), so it survives reflashing and "Delete all". Set with serial "n<1..99>",
+// "n0" goes back to plain "GymTrack".
+#define ID_ADDR (LOG_BASE - LOG_SECTOR)
+#define ID_MAGIC 0x31445447u  // "GTD1"
+
+static void load_board_id() {
+    uint32_t v[2] = {0, 0};
+    if (logger.bd && logger.bd->read(v, ID_ADDR, sizeof(v)) == 0 && v[0] == ID_MAGIC && v[1] >= 1 && v[1] <= 99)
+        snprintf(ap_ssid, sizeof(ap_ssid), AP_SSID "%lu", (unsigned long)v[1]);
+}
+
+static void save_board_id(int id) {
+    static uint8_t page[256];
+    memset(page, 0xFF, sizeof(page));
+    uint32_t v[2] = {ID_MAGIC, (uint32_t)id};
+    memcpy(page, v, sizeof(v));
+    logger.bd->erase(ID_ADDR, LOG_SECTOR);
+    if (id > 0) logger.bd->program(page, ID_ADDR, sizeof(page));
+}
+
 // ---------- power off: STM32 standby, the reset button boots it again ----------
 // The battery cannot be unplugged inside the case, so this is the off switch. In
 // standby the pins go high-impedance, which also turns off the Wi-Fi chip (WL_REG_ON).
@@ -454,12 +478,15 @@ void setup() {
     Serial.println(logger.begin() ? "flash ok" : "flash failed");
     Serial.print("recordings: ");
     Serial.println(logger.n_logs);
+    load_board_id();
 
-    if (WiFi.beginAP(AP_SSID, AP_PASS) == WL_AP_LISTENING) {
+    if (WiFi.beginAP(ap_ssid, AP_PASS) == WL_AP_LISTENING) {
         delay(1000);
         web_thread.start(web_loop);
         wifi_ok = true;
-        Serial.print("Wi-Fi \"" AP_SSID "\" up, open http://");
+        Serial.print("Wi-Fi \"");
+        Serial.print(ap_ssid);
+        Serial.print("\" up, open http://");
         Serial.println(WiFi.localIP());
     } else {
         Serial.println("Wi-Fi AP failed (run WiFiFirmwareUpdater)");
@@ -568,6 +595,16 @@ static void serial_commands() {
             Serial.println((boot_cpucr & PWR_CPUCR_SBF_D2) != 0);
         } else if (line[0] == 'o') {
             off_requested = true;
+        } else if (line[0] == 'n' && isdigit(line[1])) {
+            int id = atoi(line + 1);
+            if (id > 99 || !logger.bd) {
+                Serial.println("board number must be 0..99");
+            } else {
+                save_board_id(id);
+                Serial.println("board number saved, restarting");
+                delay(200);
+                NVIC_SystemReset();
+            }
         } else if (line[0] == 'm') {
             state_mutex.lock();
 #ifdef USE_EI

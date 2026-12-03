@@ -8,7 +8,7 @@ port, out = sys.argv[1], sys.argv[2]
 os.makedirs(out, exist_ok=True)
 fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
 a = termios.tcgetattr(fd)
-a[0] = 0; a[1] = 0; a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL; a[3] = 0
+a[0] = 0; a[1] = 0; a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL | termios.HUPCL; a[3] = 0  # HUPCL: drop DTR on close, or the board blocks on Serial writes
 a[4] = a[5] = termios.B115200
 termios.tcsetattr(fd, termios.TCSANOW, a)
 buf = b""

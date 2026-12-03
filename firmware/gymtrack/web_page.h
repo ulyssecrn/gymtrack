@@ -21,7 +21,7 @@ select,input{background:#0d1014;color:var(--fg);border:1px solid #333b45;border-
 #bat{font-size:14px;font-weight:500}#conn{width:10px;height:10px;border-radius:5px;background:var(--bad);display:inline-block;margin-right:6px}
 a{color:var(--acc)}
 </style></head><body>
-<h1><span><i id="conn"></i>GymTrack</span><span id="bat">-</span></h1>
+<h1><span><i id="conn"></i><span id="name">GymTrack</span></span><span id="bat">-</span></h1>
 
 <div class="card"><h2>Live</h2>
 <div class="row" style="justify-content:space-between"><div><div class="big" id="reps">-</div><div class="mut" id="setinfo">-</div></div>
@@ -58,7 +58,7 @@ async function get(p){try{await f(p)}catch(e){}poll(1)}
 function tog(){get('/api/infer?on='+(st&&st.inf?0:1))}
 async function off(){if(!confirm('Turn GymTrack off? Press the reset button on the board to turn it back on.'))return;
   try{await f('/api/off')}catch(e){}clearTimeout(timer);poll=()=>{};
-  document.body.innerHTML='<h1>GymTrack is off</h1><p class="mut">Press the reset button on the board to turn it back on, then rejoin the GymTrack Wi-Fi.</p>'}
+  document.body.innerHTML='<h1>GymTrack is off</h1><p class="mut">Press the reset button on the board to turn it back on, then rejoin its Wi-Fi.</p>'}
 lab.onchange=()=>{custom.style.display=lab.value=='custom'?'':'none'};
 function rec(){if(st&&st.log.on)get('/api/log/stop');else{const l=lab.value=='custom'?custom.value:lab.value;get('/api/log/start?label='+encodeURIComponent(l||'unlabeled'))}}
 async function dl(i,name){
@@ -70,6 +70,7 @@ async function dl(i,name){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out.join('\n')],{type:'text/csv'}));
   a.download=name+'.csv';a.click()}
 function render(){
+  if(st.name){$('name').textContent=st.name;document.title=st.name}
   const b=st.bat;$('bat').textContent=b.pct+'% '+b.v.toFixed(2)+'V'+(b.chg>=0&&b.chg<=3?' ⚡':'');
   $('inf').textContent=st.inf?'Stop':'Start detection';$('inf').className=st.inf?'bad':'';
   if(st.set.ex>=0){$('reps').textContent=st.set.reps;$('setinfo').textContent=EX[st.set.ex]+' · '+fmt(st.set.t)}

@@ -21,7 +21,7 @@ The phone page (example data) and the case. Blue is the base: battery and 20 mm 
 
 ## Use it
 
-1. Turn it on and join Wi-Fi **GymTrack**, password `gymtrack123`.
+1. Turn it on and join its Wi-Fi, **GymTrack1**, **GymTrack2** or **GymTrack3** (plain **GymTrack** until a number is set), password `gymtrack123`.
 2. Open **http://192.168.3.1**, typing the `http://`: Brave and Chrome may switch a bare address to https, which the board does not serve ("connection refused").
 
 From the page you can:
@@ -43,7 +43,7 @@ arduino-cli upload  -b arduino:mbed_nicla:nicla_vision -p /dev/ttyACM0 --input-d
 
 Flashing Edge Impulse firmware erases the Wi-Fi firmware in the QSPI flash. If serial then says "Failed to mount the filesystem containing the WiFi firmware", run the core's `STM32H747_System/WiFiFirmwareUpdater` example once.
 
-The serial console (115200) also takes commands: `s` state, `i1`/`i0` detection on/off, `l<label>`/`L` record, `d<i>` check recording i, `t` model self-test. Use `python3 tools/serial_term.py /dev/ttyACM0 10 s` to send them. `D<i>` prints recording i as CSV, and `m1`/`m0` switch between the Edge Impulse model and ours.
+The serial console (115200) also takes commands: `s` state, `i1`/`i0` detection on/off, `l<label>`/`L` record, `d<i>` check recording i, `t` model self-test. Use `python3 tools/serial_term.py /dev/ttyACM0 10 s` to send them. `D<i>` prints recording i as CSV, and `m1`/`m0` switch between the Edge Impulse model and ours. `n<k>` sets the board number (Wi-Fi **GymTrack&lt;k&gt;**, kept across reflashing, `n0` for plain **GymTrack**), `o` turns the board off (reset turns it back on), and `w` shows the Wi-Fi state.
 
 To copy all recordings to the laptop over USB: `python3 tools/pull_logs.py /dev/ttyACM0 data/recordings`.
 

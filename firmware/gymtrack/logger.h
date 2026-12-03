@@ -118,9 +118,10 @@ class Logger {
         return bd->read(dst, dir[i].start + off, len);
     }
 
+    mbed::BlockDevice *bd = nullptr;  // also used for the board number (gymtrack.ino)
+
   private:
     static const int PER_SECTOR = LOG_SECTOR / sizeof(LogRecord);
-    mbed::BlockDevice *bd = nullptr;
     LogRecord buf[2][PER_SECTOR];
     int cur = 0, fill = 0;
     volatile int pending = 0;  // buffers waiting for the writer

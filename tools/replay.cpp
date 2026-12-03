@@ -46,6 +46,9 @@ int main(int argc, char **argv) {
         prev_t = t;
         float s[6];
         if (!pre.push(af, wf, dt, s)) continue;
+        // DUMP=file: write the preprocessed 20 Hz stream (RecGym units) as CSV
+        static FILE *dump = getenv("DUMP") ? fopen(getenv("DUMP"), "w") : nullptr;
+        if (dump) fprintf(dump, "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n", s[0], s[1], s[2], s[3], s[4], s[5]);
         if (tr.push(s, (uint32_t)t)) win_counts[tr.win_class]++;
         for (int c = 0; c < 6; c++) buf[nb % WIN][c] = s[c];
         nb++;
