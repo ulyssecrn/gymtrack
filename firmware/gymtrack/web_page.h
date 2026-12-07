@@ -44,8 +44,10 @@ a{color:var(--acc)}
 <p class="mut">RecGym units per g (acc) and per deg/s (gyro).</p>
 <div class="row"><input id="ka" size="8"><input id="kg" size="8"><button class="off" onclick="get('/api/cal?ka='+ka.value+'&kg='+kg.value)">Set</button></div></details></div>
 
-<div class="card"><h2>Power</h2><p class="mut">Press the reset button on the board to turn it back on. On battery it also turns off after 15 min with no page open, no set and no recording. Sets are not kept.</p>
-<button class="off" onclick="off()">Turn off</button></div>
+<div class="card"><h2>Power</h2><p id="batinfo">-</p>
+<p class="mut">Press the reset button on the board to turn it back on. Sets are not kept.</p>
+<label class="mut"><input type="checkbox" id="ao" onchange="get('/api/autooff?on='+(this.checked?1:0))"> Turn off after 15 min on battery with no page open, no set and no recording</label>
+<div class="row" style="margin-top:10px"><button class="off" onclick="off()">Turn off</button></div></div>
 
 <script>
 const EX=['Arm curl','Bench press','Squat','Other'];
@@ -72,6 +74,8 @@ async function dl(i,name){
 function render(){
   if(st.name){$('name').textContent=st.name;document.title=st.name}
   const b=st.bat;$('bat').textContent=b.pct+'% '+b.v.toFixed(2)+'V'+(b.chg>=0&&b.chg<=3?' ⚡':'');
+  $('batinfo').textContent=(b.avg<0?'Using '+(-b.avg)+' mA (average)'+(b.tte>0?' · about '+(b.tte/3600).toFixed(1)+' h left':''):'Charging at '+b.avg+' mA')+' · '+b.mah+' of '+b.full+' mAh';
+  if(document.activeElement!==$('ao'))$('ao').checked=!!st.ao;
   $('inf').textContent=st.inf?'Stop':'Start detection';$('inf').className=st.inf?'bad':'';
   if(st.set.ex>=0){$('reps').textContent=st.set.reps;$('setinfo').textContent=EX[st.set.ex]+' · '+fmt(st.set.t)}
   else{$('reps').textContent=st.inf?'–':'off';$('setinfo').textContent=st.inf?'waiting for an exercise':'detection off'}

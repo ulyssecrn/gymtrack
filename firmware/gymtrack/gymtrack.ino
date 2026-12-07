@@ -30,6 +30,7 @@
 #define AP_SSID "GymTrack"
 #define AP_PASS "gymtrack123"
 static char ap_ssid[16] = AP_SSID;  // + board number, see load_board_id()
+volatile bool auto_off = true;      // switched off from the page for battery tests
 #define IMU_HZ 104.0f
 
 Tracker tracker;
@@ -47,6 +48,7 @@ volatile bool wifi_ok = false;
 struct {
     float v = 0;
     int pct = 0, ma = 0, chg = -1;
+    int avg_ma = 0, mah = 0, full_mah = 0, tte_s = -1;  // gauge: average current (+ = charging), remaining, time to empty
 } bat;
 uint32_t imu_samples = 0;
 float imu_rate = 0;
@@ -69,8 +71,10 @@ static void build_state() {
     uint32_t now = millis();
     state_mutex.lock();
     jp("{\"name\":\"%s\",", ap_ssid);
-    jp("\"up\":%lu,\"imu_hz\":%.1f,\"bat\":{\"v\":%.3f,\"pct\":%d,\"ma\":%d,\"chg\":%d},", now / 1000,
+    jp("\"up\":%lu,\"imu_hz\":%.1f,\"bat\":{\"v\":%.3f,\"pct\":%d,\"ma\":%d,\"chg\":%d,", now / 1000,
        imu_rate, bat.v, bat.pct, bat.ma, bat.chg);
+    jp("\"avg\":%d,\"mah\":%d,\"full\":%d,\"tte\":%ld},\"ao\":%d,", bat.avg_ma, bat.mah, bat.full_mah,
+       (long)bat.tte_s, (int)auto_off);
 #ifdef USE_EI
     jp("\"model\":\"%s\",", tracker.use_ei ? "edge-impulse" : "own");
 #else
@@ -204,6 +208,8 @@ static void handle(Conn &c, char *req) {
             tracker.use_ei = v[0] == '1';
 #endif
             state_mutex.unlock();
+        } else if (starts(req, "GET /api/autooff") && query_param(req, "on", v, sizeof(v))) {
+            auto_off = v[0] == '1';
         } else if (starts(req, "GET /api/off")) {
             off_requested = true;
         } else if (starts(req, "GET /api/cal")) {
@@ -369,6 +375,10 @@ static void read_battery() {
     bat.pct = battery.percentage();
     bat.ma = battery.current();
     bat.chg = (int)charger.getState();
+    bat.avg_ma = battery.averageCurrent();
+    bat.mah = battery.remainingCapacity();
+    bat.full_mah = battery.fullCapacity();
+    bat.tte_s = battery.timeToEmpty();
 }
 
 // ---------- board number: Wi-Fi "GymTrack<n>", so several prototypes can run side by side ----------
@@ -677,5 +687,5 @@ void loop() {
     if (tracker.cur_ex >= 0 || logger.active || bat.ma > -5) last_active = now;  // ma > -5: on USB
     uint32_t lh = last_http_ms;
     if ((int32_t)(lh - last_active) > 0) last_active = lh;
-    if (off_requested || now - last_active > AUTO_OFF_MS) power_off();
+    if (off_requested || (auto_off && now - last_active > AUTO_OFF_MS)) power_off();
 }
